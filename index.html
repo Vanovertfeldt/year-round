@@ -250,7 +250,7 @@ function setZoom(z,keep){
 }
 
 /* ---------- drawing helpers ---------- */
-let G;const A=t=>(t-focus)*G.k;
+let G;const HITS=[];const A=t=>(t-focus)*G.k;
 const P2=(r,a)=>[G.cx+r*Math.cos(a),G.cy+r*Math.sin(a)];
 function wedge(a1,a2,r1,r2,fill){ctx.beginPath();ctx.arc(G.cx,G.cy,r2,a1,a2);ctx.arc(G.cx,G.cy,Math.max(0,r1),a2,a1,true);ctx.closePath();ctx.fillStyle=fill;ctx.fill()}
 function spoke(a,r1,r2,col,w){const[x1,y1]=P2(r1,a),[x2,y2]=P2(r2,a);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.stroke()}
@@ -287,7 +287,7 @@ const lbl=e=>(e.allDay?'':hm(e.start)+'  ')+e.title;
 
 /* ---------- main draw ---------- */
 function draw(now){
-  G=curGeo(now);G.k=Math.exp(G.lk);
+  G=curGeo(now);G.k=Math.exp(G.lk);HITS.length=0;
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=P.bg;ctx.fillRect(0,0,W,H);
   const{rOut,rIn,band}=G,yr=G.cx>0,mR=rOut-18,lR=rOut-band,aW=yr?0:26,aIn=lR-aW,eIn=rIn+6,eOut=aIn-5,isDay=zoom==='day'&&!to;
   const thv=yr?Math.PI:Math.min(Math.PI/2,Math.asin(Math.min(1,(H/2+40)/Math.max(rIn,1)))+.02);
@@ -348,7 +348,7 @@ function draw(now){
         if(left<44){ctx.fillStyle=P.mute;ctx.textAlign='left';ctx.fillText('+'+more,r+2,0);break}
         const t=fit(e.sky?e.title:lbl(e),Math.min(left-14,260));if(!t)break;
         const cw=ctx.measureText(t).width+12;
-        ctx.fillStyle=e.sky?P.paper:e.allDay?P.all:P.chip;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(r,-h/2,cw,h,Math.min(7,h/2));else ctx.rect(r,-h/2,cw,h);ctx.fill();
+        ctx.fillStyle=e.sky?P.paper:e.allDay?P.all:P.chip;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(r,-h/2,cw,h,Math.min(7,h/2));else ctx.rect(r,-h/2,cw,h);ctx.fill();if(!e.sky)HITS.push({k:'chip',a:am,x0:r,x1:r+cw,hh:h/2,ev:e});
         if(e.sky){ctx.strokeStyle=P.strong;ctx.lineWidth=1;ctx.stroke()}
         ctx.fillStyle=e.sky?P.mute:e.allDay?P.allInk:P.chipInk;ctx.textAlign='left';ctx.fillText(t,r+6,.5);r+=cw+5;
         if(i<items.length-1&&eOut-r<44){ctx.fillStyle=P.mute;ctx.fillText('+'+(items.length-i-1),r+2,0);break}
@@ -385,7 +385,7 @@ function dayBlocks(x,thv,eIn,eOut){
   const n=Math.max(1,lanes.length),lw=(eOut-zIn)/n;
   tim.forEach(e=>{
     const a1=A(Math.max(e.start,x.d)),a2=Math.max(a1+2/eOut,A(Math.min(e.end,x.n))),r1=zIn+e._l*lw+2,r2=r1+lw-4;
-    wedge(a1,a2,r1,r2,P.chip);ctx.save();ctx.beginPath();ctx.arc(G.cx,G.cy,r2,a1,a2);ctx.arc(G.cx,G.cy,r1,a2,a1,true);ctx.closePath();ctx.strokeStyle=P.acc;ctx.lineWidth=1;ctx.stroke();ctx.clip();
+    HITS.push({k:'arc',a1,a2,r1,r2,ev:e});wedge(a1,a2,r1,r2,P.chip);ctx.save();ctx.beginPath();ctx.arc(G.cx,G.cy,r2,a1,a2);ctx.arc(G.cx,G.cy,r1,a2,a1,true);ctx.closePath();ctx.strokeStyle=P.acc;ctx.lineWidth=1;ctx.stroke();ctx.clip();
     const px=(a2-a1)*r1;
     if(px>=13){const a=a1+Math.min(px/2,11)/r1;ctx.translate(G.cx,G.cy);ctx.rotate(a);ctx.textBaseline='middle';ctx.textAlign='left';
       ctx.font='600 12px Inter,sans-serif';ctx.fillStyle=P.chipInk;const tl=hm(e.start)+'–'+hm(e.end)+'  ';ctx.fillText(tl,r1+8,0);
@@ -498,12 +498,13 @@ function ensure(now,refresh){
   },now?0:220);
 }
 function useSample(){
+  const SX={att:[],me:null,invited:false,canEdit:true,desc:'',organizer:'',recurring:false,meet:''};
   mode='sample';events.clear();let s=7;const R=()=>(s=(s*16807)%2147483647)/2147483647;
   const T=['Team stand-up','Client call','Board meeting','Lunch with Marc','Project review','Dentist','Gym','School pick-up','Investor call','Workshop','Coffee with Léa','Budget review','Yoga','Interview'];
   const base=sod(Date.now());
   for(let i=-200;i<400;i++){const d=addD(base,i),wd=new Date(d).getDay(),n=wd%6===0?(R()<.4?1:0):Math.floor(R()*4);
-    for(let j=0;j<n;j++){const h=8+Math.floor(R()*10),st=d+h*HOUR+(R()<.5?0:30*6e4);events.set('s'+i+'-'+j,{id:'s'+i+'-'+j,title:T[Math.floor(R()*T.length)],start:st,end:st+(R()<.6?HOUR:HOUR/2),allDay:false,loc:'',link:''})}
-    if(R()<.025)events.set('a'+i,{id:'a'+i,title:R()<.5?'Conference':'Day off',start:d,end:addD(d,1),allDay:true,loc:'',link:''})}
+    for(let j=0;j<n;j++){const h=8+Math.floor(R()*10),st=d+h*HOUR+(R()<.5?0:30*6e4);events.set('s'+i+'-'+j,Object.assign({},SX,{id:'s'+i+'-'+j,title:T[Math.floor(R()*T.length)],start:st,end:st+(R()<.6?HOUR:HOUR/2),allDay:false,loc:'',link:''}))}
+    if(R()<.025)events.set('a'+i,Object.assign({},SX,{id:'a'+i,title:R()<.5?'Conference':'Day off',start:d,end:addD(d,1),allDay:true,loc:'',link:''}))}
   reindex();
 }
 
@@ -748,7 +749,7 @@ cv.addEventListener('wheel',e=>{e.preventDefault();tween=null;vel=0;const d=(e.d
 let drag=null;
 const angAt=(x,y)=>{const g=G||geo;return Math.atan2(y-g.cy,x-g.cx)};
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);tween=null;vel=0;drag={x:e.clientX,y:e.clientY,a:angAt(e.offsetX,e.offsetY),moved:false,hist:[]}});
-cv.addEventListener('pointermove',e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6)drag.moved=true;if(!drag.moved)return;
+cv.addEventListener('pointermove',e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>(e.pointerType==='mouse'?6:12))drag.moved=true;if(!drag.moved)return;
   cv.classList.add('drag');let a=angAt(e.offsetX,e.offsetY),da=a-drag.a;if(da>Math.PI)da-=TAU;if(da<-Math.PI)da+=TAU;drag.a=a;
   const dt=-da/Math.exp((G||geo).lk);focus+=dt;drag.hist.push([performance.now(),dt]);if(drag.hist.length>6)drag.hist.shift();dirty=true;$('hint').hidden=true});
 cv.addEventListener('pointerup',e=>{if(!drag)return;cv.classList.remove('drag');
@@ -757,6 +758,11 @@ cv.addEventListener('pointerup',e=>{if(!drag)return;cv.classList.remove('drag');
   drag=null});
 cv.addEventListener('pointercancel',()=>{drag=null;cv.classList.remove('drag')});
 function tap(x,y){const g=G;if(!g)return;const r=Math.hypot(x-g.cx,y-g.cy);if(r<g.rIn||r>g.rOut)return;
+  const a=angAt(x,y);
+  for(let i=HITS.length-1;i>=0;i--){const t=HITS[i];let hit=false;
+    if(t.k==='chip'){const d=Math.atan2(Math.sin(a-t.a),Math.cos(a-t.a)),lx=r*Math.cos(d),ly=r*Math.sin(d);hit=lx>=t.x0-4&&lx<=t.x1+4&&Math.abs(ly)<=t.hh+4}
+    else hit=r>=t.r1&&r<=t.r2&&a>=t.a1&&a<=t.a2;
+    if(hit){openDay=sod(t.ev.start);showEvent(t.ev);return}}
   const t=focus+angAt(x,y)/g.k;openSheet(sod(t))}
 cv.addEventListener('keydown',e=>{const step={day:HOUR,week:DAY,month:DAY,quarter:7*DAY,year:14*DAY}[zoom];
   if(e.key==='ArrowDown'||e.key==='ArrowRight'){go(focus+step);e.preventDefault()}

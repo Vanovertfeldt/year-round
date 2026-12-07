@@ -1,5 +1,5 @@
 /* Keeps the wheel available offline. Appointments always come fresh from Google. */
-const CACHE = 'year-round-v2';
+const CACHE = 'year-round-v3';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

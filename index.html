@@ -435,7 +435,7 @@ function reindex(){
   dirty=true;if(openDay)fillSheet(openDay);
 }
 /* ---------- Google sign-in (no server: the browser talks to Google directly) ---------- */
-const CLIENT_ID='const CLIENT_ID='CLIENT_ID='PASTE_YOUR_CLIENT_ID_HERE';   /* ← replace with your Google client ID (see the guide) */
+const CLIENT_ID='268077701217-dp8skvi0pc6mscgamk24oor2p0mu6gog.apps.googleusercontent.com';   /* ← replace with your Google client ID (see the guide) */
 const SCOPE='https://www.googleapis.com/auth/calendar.events';
 const REDIRECT=location.origin+location.pathname.replace(/index\.html$/,'');
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};

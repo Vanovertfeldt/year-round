@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f4ee">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Year Round">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>Year Round</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Lora:ital,wght@0,500;0,600;1,500&display=swap">
+<style>
+/* VOICE: calm, exact, a working tool you live in every day.
+   IDEA: the hand-drawn round year calendar turned into a dial whose hub sits off-screen.
+   PICTURE: the wheel itself fills the screen; days fan out like spokes, appointments sit on them.
+   COLOUR and TYPE: paper and ink, seasonal month colours on the rim, one blue for appointments; Lora labels, Inter UI.
+   LAYOUT: slim header with period + zoom switch, wheel below, a day sheet slides in on tap. */
+:root{color-scheme:light dark;--bg:light-dark(#f7f4ee,#14161b);--ink:light-dark(#3d3832,#e8e3da);--mute:light-dark(#7d746a,#9d978e);--line:light-dark(#e2dbd0,#2a2d34);--acc:light-dark(#2f6f8f,#7fb6d1);--card:light-dark(#fffdf9,#1c1f26)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,canvas:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px max(3vw,14px) 10px;border-bottom:1px solid var(--line)}
+.title{flex:1 1 220px}
+.title h1{margin:0;font:600 clamp(22px,3.4vw,32px)/1.1 Lora,Georgia,serif;letter-spacing:-.01em}
+.status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin-top:3px;flex-wrap:wrap}
+.status button{border:1px solid var(--acc);color:var(--acc);background:none;border-radius:999px;padding:2px 10px;font-size:13px;min-height:28px}
+.status button.quiet{border-color:transparent;color:var(--mute);text-decoration:underline}
+.ctrls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.seg{display:flex;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:3px}
+.seg button{border:0;background:none;padding:0 11px;min-height:38px;border-radius:9px;font-size:14px;font-weight:500;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--bg)}
+.nav{display:flex;gap:4px}
+.nav button{min-width:40px;min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:12px;font-weight:500;padding:0 10px}
+@media(max-width:600px){.seg button{padding:0 8px;font-size:13px}.nav button{min-width:38px}}
+</style>
+<header>
+  <div class="title">
+    <h1 id="period">Year Round</h1>
+    <div class="status"><span id="status">Connecting to Google Calendar…</span><button id="act" hidden></button><button id="act2" class="quiet" hidden></button></div>
+  </div>
+  <div class="ctrls">
+    <div class="seg" role="group" aria-label="Zoom">
+      <button data-z="day" aria-pressed="false">Day</button>
+      <button data-z="week" aria-pressed="false">Week</button>
+      <button data-z="month" aria-pressed="true">Month</button>
+      <button data-z="quarter" aria-pressed="false">Quarter</button>
+      <button data-z="year" aria-pressed="false">Year</button>
+    </div>
+    <div class="nav">
+      <button id="prev" aria-label="Previous">‹</button>
+      <button id="today">Today</button>
+      <button id="next" aria-label="Next">›</button>
+    </div>
+  </div>
+</header>
+
+<style>
+#stage{position:relative;flex:1;min-height:380px;overflow:hidden}
+#wheel{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#wheel.drag{cursor:grabbing}
+.hint{position:absolute;left:max(3vw,14px);bottom:12px;font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--bg) 85%,transparent);padding:4px 10px;border-radius:8px;pointer-events:none}
+#sheet{position:absolute;right:16px;top:16px;bottom:16px;width:min(380px,calc(100% - 32px));background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 40px rgba(0,0,0,.18);display:flex;flex-direction:column;transform:translateX(110%);transition:transform .28s ease;z-index:2}
+#sheet.open{transform:none}
+@media(max-width:600px){#sheet{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:62%;transform:translateY(110%)}}
+.sh-head{display:flex;align-items:start;gap:8px;padding:16px 16px 8px}
+.sub{font-size:13px;color:var(--mute);margin-top:4px}
+#list li.sky .n{font-family:Lora,Georgia,serif;font-style:italic}
+.sh-head h2{margin:0;font:600 22px/1.15 Lora,Georgia,serif}
+.sh-head button{border:0;background:none;font-size:22px;min-width:44px;min-height:44px;margin:-10px -10px 0 0;color:var(--mute)}
+#list{list-style:none;margin:0;padding:0 16px;overflow:auto;flex:1}
+#list li{display:grid;grid-template-columns:64px 1fr;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+#list .t{font-variant-numeric:tabular-nums;color:var(--acc);font-weight:600;font-size:14px;white-space:nowrap}
+#list .n{font-weight:500}
+#list .m{font-size:13px;color:var(--mute)}
+#list a{color:var(--acc);font-size:13px}
+#list .empty{display:block;color:var(--mute);border:0}
+.sh-foot{padding:12px 16px 16px}
+.sh-foot button{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--acc);background:none;color:var(--acc);font-weight:600}
+</style>
+<main id="stage">
+  <canvas id="wheel" tabindex="0" role="img" aria-label="Calendar wheel"></canvas>
+  <div class="hint" id="hint">Scroll or drag to turn · tap a day · coloured ring: seasons, moon, clock changes</div>
+  <aside id="sheet" aria-live="polite">
+    <div class="sh-head"><div style="flex:1"><h2 id="sh-title"></h2><div id="sh-sub" class="sub"></div></div><button id="sh-close" aria-label="Close">×</button></div>
+    <ul id="list"></ul>
+    <div class="sh-foot"><button id="sh-zoom">Open as day view</button></div>
+  </aside>
+</main>
+
+<script>
+{
+const DAY=864e5,HOUR=36e5,TAU=Math.PI*2;
+const MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MC=['#6e9cb5','#7aa6b0','#86b09a','#97ba86','#a9bd72','#cfae55','#d9a052','#d38a55','#c47a63','#b06c6b','#966d80','#7a84a6'];
+const LIGHT={bg:'#f7f4ee',paper:'#fbf9f5',ink:'#3d3832',mute:'#8a8176',line:'rgba(61,56,50,.16)',strong:'rgba(61,56,50,.55)',wk:'#dcebf3',today:'#fbecc0',acc:'#2f6f8f',chip:'#dfeef6',chipInk:'#1d4a60',all:'#c8754f',allInk:'#ffffff',now:'#d1453b',hub:'#f1ece3',moonLit:'#ffffff',moonShade:'#c6c9d4',moonDark:'#5f6378',sa:'59'};
+const DARK={bg:'#14161b',paper:'#191c22',ink:'#e8e3da',mute:'#9d978e',line:'rgba(232,227,218,.12)',strong:'rgba(232,227,218,.45)',wk:'#1e2a33',today:'#3a3220',acc:'#7fb6d1',chip:'#22394a',chipInk:'#d6ebf5',all:'#d98c66',allInk:'#1b1410',now:'#ff6b5f',hub:'#181a20',moonLit:'#f3efe4',moonShade:'#3a3f4c',moonDark:'#0b0d11',sa:'40'};
+const SPAN={day:.75*DAY,week:7.6*DAY,month:31*DAY,quarter:92*DAY};
+const ORDER=['day','week','month','quarter','year'];
+const $=id=>document.getElementById(id);
+const cv=$('wheel'),ctx=cv.getContext('2d'),stage=$('stage');
+let W=0,H=0,dpr=1,zoom='month',focus=Date.now(),geo=null,from=null,to=null,t0=0,dirty=true;
+let vel=0,tween=null,P=LIGHT;
+const events=new Map(),byDay=new Map(),monthState=new Map(),monthIds=new Map();
+let mode='connecting',lastSync=0,retried=false,openDay=null;
+
+const pad=n=>String(n).padStart(2,'0');
+const sod=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
+const addD=(t,n)=>{const d=new Date(t);d.setDate(d.getDate()+n);return d.getTime()};
+const addM=(t,n)=>{const d=new Date(t);d.setMonth(d.getMonth()+n);return d.getTime()};
+const dkey=t=>{const d=new Date(t);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
+const fmt=(t,o)=>new Intl.DateTimeFormat('en-GB',o).format(t);
+const hm=t=>fmt(t,{hour:'2-digit',minute:'2-digit',hour12:false});
+function isoWeek(t){const d=new Date(sod(t));d.setDate(d.getDate()+3-(d.getDay()+6)%7);const w1=new Date(d.getFullYear(),0,4);return 1+Math.round(((d-w1)/DAY-3+(w1.getDay()+6)%7)/7)}
+
+/* ---------- sky: moon phases, equinoxes/solstices, EU clock changes (2020–2036) ---------- */
+const AST={"m":[[26257378,2],[26268792,4],[26278857,6],[26288953,0],[26300445,2],[26311401,4],[26321098,6],[26331702,0],[26343462,2],[26353893,4],[26363417,6],[26374532,0],[26386317,2],[26396268,4],[26405854,6],[26417368,0],[26428941,2],[26438555,4],[26448416,6],[26460146,0],[26471318,2],[26480805,4],[26491083,6],[26502819,0],[26513490,2],[26523072,4],[26533824,6],[26545361,0],[26555536,2],[26565404,4],[26576609,6],[26587773,0],[26597553,2],[26607839,4],[26619405,6],[26630082,0],[26639638,2],[26650402,4],[26662166,6],[26672340,0],[26681875,2],[26693105,4],[26704840,6],[26714611,0],[26724323,2],[26735929,4],[26747386,6],[26756947,0],[26767005,2],[26778810,4],[26789797,6],[26799377,0],[26809901,2],[26821648,4],[26832097,6],[26841900,0],[26852942,2],[26864356,4],[26874337,6],[26884506,0],[26896007,2],[26906897,4],[26916570,6],[26927181,0],[26938960,2],[26949288,4],[26958842,6],[26969911,0],[26981699,2],[26991572,4],[27001190,6],[27012660,0],[27024193,2],[27033794,4],[27043644,6],[27055373,0],[27066474,2],[27076000,4],[27086231,6],[27097997,0],[27108611,2],[27118237,4],[27128956,6],[27140510,0],[27150680,2],[27160562,4],[27171793,6],[27182932,0],[27192759,2],[27203035,4],[27214677,6],[27225305,0],[27234925,2],[27245697,4],[27257525,6],[27267675,0],[27277246,2],[27288537,4],[27300268,6],[27310063,0],[27319776,2],[27331476,4],[27342864,6],[27352473,0],[27362531,2],[27374388,4],[27385301,6],[27394906,0],[27405470,2],[27417176,4],[27427592,6],[27437375,0],[27448485,2],[27459798,4],[27469777,6],[27479904,0],[27491448,2],[27502255,4],[27511916,6],[27522508,0],[27534261,2],[27544574,4],[27554083,6],[27565170,0],[27576888,2],[27586792,4],[27596351,6],[27607852,0],[27619334,2],[27628958,4],[27638779,6],[27650515,0],[27661627,2],[27671136,4],[27681396,6],[27693137,0],[27703808,2],[27713399,4],[27724192,6],[27735715,0],[27745934,2],[27755815,4],[27767115,6],[27778249,0],[27788077,2],[27798422,4],[27810087,6],[27820737,0],[27830317,2],[27841208,4],[27853016,6],[27863177,0],[27872721,2],[27884108,4],[27895810,6],[27905573,0],[27915319,2],[27927029,4],[27938401,6],[27947946,0],[27958086,2],[27969880,4],[27980768,6],[27990323,0],[28000952,2],[28012594,4],[28022951,6],[28032732,0],[28043840,2],[28055134,4],[28065028,6],[28075193,0],[28086682,2],[28097502,4],[28107091,6],[28117717,0],[28129430,2],[28139739,4],[28149228,6],[28160312,0],[28172047,2],[28181912,4],[28191508,6],[28202978,0],[28214517,2],[28224096,4],[28233981,6],[28245700,0],[28256852,2],[28266357,4],[28276668,6],[28288435,0],[28299089,2],[28308744,4],[28319557,6],[28331127,0],[28341290,2],[28351276,4],[28362589,6],[28373732,0],[28383519,2],[28393953,4],[28405650,6],[28416237,0],[28425833,2],[28436754,4],[28448598,6],[28458659,0],[28468261,2],[28479630,4],[28491323,6],[28501020,0],[28510811,2],[28522500,4],[28533795,6],[28543341,0],[28553473,2],[28565269,4],[28576047,6],[28585642,0],[28596228,2],[28607873,4],[28618153,6],[28627958,0],[28639038,2],[28650308,4],[28660193,6],[28670337,0],[28681849,2],[28692617,4],[28702252,6],[28712833,0],[28724599,2],[28734866,4],[28744406,6],[28755476,0],[28767246,2],[28777114,4],[28786730,6],[28798249,0],[28809775,2],[28819406,4],[28829283,6],[28841087,0],[28852195,2],[28861768,4],[28872088,6],[28883901,0],[28894527,2],[28904222,4],[28915098,6],[28926627,0],[28936796,2],[28946787,4],[28958191,6],[28969236,0],[28979042,2],[28989473,4],[29001212,6],[29011725,0],[29021312,2],[29032255,4],[29044049,6],[29054098,0],[29063655,2],[29075062,4],[29086655,6],[29096371,0],[29106112,2],[29117816,4],[29129039,6],[29138582,0],[29148701,2],[29160464,4],[29171239,6],[29180792,0],[29191410,2],[29202997,4],[29213318,6],[29223071,0],[29234201,2],[29245435,4],[29255352,6],[29265486,0],[29277025,2],[29287809,4],[29297433,6],[29308074,0],[29319834,2],[29330148,4],[29339653,6],[29350825,0],[29362581,2],[29372479,4],[29382088,6],[29393687,0],[29405219,2],[29414834,4],[29424772,6],[29436583,0],[29447710,2],[29457243,4],[29467668,6],[29479432,0],[29490047,2],[29499729,4],[29510683,6],[29522161,0],[29532268,2],[29542298,4],[29553698,6],[29564723,0],[29574438,2],[29584932,4],[29596612,6],[29607112,0],[29616632,2],[29627603,4],[29639350,6],[29649361,0],[29658911,2],[29670285,4],[29681880,6],[29691534,0],[29701315,2],[29712957,4],[29724209,6],[29733704,0],[29743866,2],[29755596,4],[29766381,6],[29775937,0],[29786566,2],[29798178,4],[29808471,6],[29818287,0],[29829404,2],[29840689,4],[29850565,6],[29860790,0],[29872333,2],[29883132,4],[29892748,6],[29903462,0],[29915268,2],[29925533,4],[29935089,6],[29946292,0],[29958103,2],[29967928,4],[29977619,6],[29989224,0],[30000754,2],[30010337,4],[30020335,6],[30032156,0],[30043198,2],[30052764,4],[30063196,6],[30074969,0],[30085465,2],[30095204,4],[30106134,6],[30117591,0],[30127617,2],[30137667,4],[30149058,6],[30160019,0],[30169724,2],[30180179,4],[30191878,6],[30202300,0],[30211856,2],[30222764,4],[30234534,6],[30244502,0],[30254079,2],[30265425,4],[30277015,6],[30286685,0],[30296454,2],[30308129,4],[30319347,6],[30328901,0],[30339031,2],[30350823,4],[30361580,6],[30371196,0],[30381827,2],[30393467,4],[30403769,6],[30413616,0],[30424800,2],[30436046,4],[30445968,6],[30456204,0],[30467842,2],[30478569,4],[30488231,6],[30498972,0],[30510820,2],[30521043,4],[30530606,6],[30541872,0],[30553630,2],[30563464,4],[30573128,6],[30584797,0],[30596222,2],[30605826,4],[30615803,6],[30627631,0],[30638595,2],[30648147,4],[30658597,6],[30670307,0],[30680786,2],[30690469,4],[30701443,6],[30712816,0],[30722857,2],[30732849,4],[30744267,6],[30755187,0],[30764891,2],[30775331,4],[30787016,6],[30797462,0],[30806980,2],[30817930,4],[30829665,6],[30839684,0],[30849216,2],[30860627,4],[30872206,6],[30881904,0],[30891670,2],[30903385,4],[30914637,6],[30924177,0],[30934373,2],[30946157,4],[30956966,6],[30966558,0],[30977295,2],[30988900,4],[30999219,6],[31009086,0],[31020345,2],[31031568,4],[31041446,6],[31051764,0],[31063403,2],[31074124,4],[31083712,6],[31094551,0],[31106350,2],[31116550,4],[31126072,6],[31137379,0],[31149093,2],[31158866,4],[31168551,6],[31180180,0],[31191590,2],[31201117,4],[31211148,6],[31222902,0],[31233856,2],[31243357,4],[31253839,6],[31265510,0],[31275954,2],[31285642,4],[31296597,6],[31307991,0],[31317974,2],[31328016,4],[31339395,6],[31350356,0],[31360015,2],[31370511,4],[31382193,6],[31392644,0],[31402169,2],[31413149,4],[31424937,6],[31434914,0],[31444509,2],[31455927,4],[31467572,6],[31477224,0],[31487075,2],[31498803,4],[31510068,6],[31519612,0],[31529869,2],[31541686,4],[31552429,6],[31562089,0],[31572846,2],[31584474,4],[31594694,6],[31604647,0],[31615909,2],[31627100,4],[31636918,6],[31647275,0],[31658927,2],[31669556,4],[31679151,6],[31689962,0],[31701777,2],[31711880,4],[31721439,6],[31732692,0],[31744391,2],[31754119,4],[31763817,6],[31775421,0],[31786776,2],[31796321,4],[31806320,6],[31818094,0],[31828982,2],[31838532,4],[31848967,6],[31860671,0],[31871083,2],[31880804,4],[31891755,6],[31903147,0],[31913155,2],[31923198,4],[31934636,6],[31945555,0],[31955276,2],[31965767,4],[31977530,6],[31987937,0],[31997516,2],[32008530,4],[32020352,6],[32030326,0],[32039937,2],[32051440,4],[32063041,6],[32072732,0],[32082576,2],[32094386,4],[32105567,6],[32115151,0],[32125423,2],[32137246,4],[32147930,6],[32157589,0],[32168402,2],[32179950,4],[32190156,6],[32200069,0],[32211392,2],[32222481,4],[32232298,6],[32242617,0],[32254279,2],[32264860,4],[32274427,6],[32285237,0],[32296999,2],[32307118,4],[32316620,6],[32327905,0],[32339539,2],[32349301,4],[32358950,6],[32370580,0],[32381915,2],[32391465,4],[32401464,6],[32413232,0],[32424160,2],[32433680,4],[32444174,6],[32455847,0],[32466320,2],[32476018,4],[32487050,6],[32498421,0],[32508456,2],[32518533,4],[32530022,6],[32540949,0],[32550645,2],[32561238,4],[32573000,6],[32583426,0],[32592960,2],[32604093,4],[32615884,6],[32625847,0],[32635454,2],[32647012,4],[32658589,6],[32668224,0],[32678129,2],[32689903,4],[32701067,6],[32710585,0],[32720937,2],[32732686,4],[32743330,6],[32752959,0],[32763804,2],[32775310,4],[32785442,6],[32795376,0],[32806663,2],[32817757,4],[32827491,6],[32837852,0],[32849460,2],[32860052,4],[32869572,6],[32880401,0],[32892152,2],[32902251,4],[32911765,6],[32923031,0],[32934711,2],[32944427,4],[32954133,6],[32965736,0],[32977129,2],[32986650,4],[32996712,6],[33008486,0],[33019427,2],[33028978,4],[33039509,6],[33051225,0],[33061653,2],[33071442,4],[33082488,6],[33093893,0],[33103868,2],[33114049,4],[33125559,6],[33136457,0],[33146134,2],[33156787,4],[33168586,6],[33178920,0],[33188494,2],[33199624,4],[33211433,6],[33221303,0],[33230967,2],[33242497,4],[33254030,6],[33263631,0],[33273554,2],[33285317,4],[33296382,6],[33305926,0],[33316245,2],[33328003,4],[33338549,6],[33348216,0],[33359019,2],[33370519,4],[33380609,6],[33390547,0],[33401832,2],[33412888,4],[33422647,6],[33432972,0],[33444626,2],[33455168,4],[33464743,6],[33475540,0],[33487343,2],[33497420,4],[33506973,6],[33518260,0],[33529953,2],[33539698,4],[33549407,6],[33561088,0],[33572446,2],[33582032,4],[33592089,6],[33603939,0],[33614835,2],[33624442,4],[33635008,6],[33646726,0],[33657140,2],[33666947,4],[33678077,6],[33689401,0],[33699392,2],[33709564,4],[33721149,6],[33731950,0],[33741634,2],[33752290,4],[33764084,6],[33774374,0],[33783918,2],[33795079,4],[33806805,6],[33816686,0],[33826294,2],[33837856,4],[33849296,6],[33858912,0],[33868797,2],[33880554,4],[33891584,6],[33901106,0],[33911435,2],[33923144,4],[33933719,6],[33943335,0],[33954185,2],[33965634,4],[33975770,6],[33985673,0],[33997003,2],[34008049,4],[34017821,6],[34028174,0],[34039839,2],[34050417,4],[34059964,6],[34070852,0],[34082643,2],[34092762,4],[34102287,6],[34113676,0],[34125361,2],[34135112,4],[34144846,6],[34156574,0],[34167945,2],[34177494,4],[34187641,6],[34199463,0],[34210365,2],[34219936,4],[34230602,6],[34242262,0],[34252637,2],[34262454,4],[34273621,6],[34284909,0],[34294815,2],[34305042,4],[34316586,6],[34327378,0],[34336975,2],[34347681,4],[34359414,6],[34369684,0],[34379188,2],[34390346,4],[34402050,6],[34411881,0],[34421510,2],[34433017,4],[34444483,6],[34454039,0],[34463973,2],[34475677,4],[34486735,6],[34496232,0],[34506592,2],[34518300,4],[34528868,6],[34538519,0],[34549367,2],[34560863,4],[34570959,6],[34580947,0],[34592269,2],[34603355,4],[34613097,6],[34623539,0],[34635230,2],[34645789,4],[34655356,6],[34666297,0],[34678145,2],[34688193,4],[34697788,6],[34709191,0],[34720908,2],[34730596,4],[34740406,6],[34752137,0],[34763461,2],[34773008,4],[34783187,6],[34795019,0],[34805809,2],[34815429,4],[34826078,6],[34837737,0],[34848003,2],[34857862,4],[34869006,6],[34880253,0],[34890114,2],[34900329,4],[34911879,6],[34922597,0],[34932214,2],[34942862,4],[34954623,6],[34964829,0],[34974373,2],[34985479,4],[34997199,6],[35007017,0],[35016656,2],[35028169,4],[35039616,6],[35049215,0],[35059123,2],[35070885,4],[35081909,6],[35091471,0],[35101812,2],[35113575,4],[35124129,6],[35133830,0],[35144714,2],[35156204,4],[35166328,6],[35176334,0],[35187748,2],[35198768,4],[35208558,6],[35219014,0],[35230784,2],[35241275,4],[35250869,6],[35261854,0],[35273695,2],[35283724,4],[35293303,6],[35304774,0],[35316401,2]],"s":[[26411270,0],[26544824,1],[26679691,2],[26809082,3],[26937217,0],[27070772,1],[27205641,2],[27335039,3],[27463173,0],[27596714,1],[27731584,2],[27860988,3],[27989124,0],[28122658,1],[28257530,2],[28386927,3],[28515066,0],[28648611,1],[28783484,2],[28912880,3],[29041021,0],[29174562,1],[29309419,2],[29438823,3],[29566966,0],[29700505,1],[29835365,2],[29964770,3],[30092905,0],[30226451,1],[30361322,2],[30490722,3],[30618857,0],[30752402,1],[30887265,2],[31016659,3],[31144802,0],[31278348,1],[31413218,2],[31542614,3],[31670752,0],[31804291,1],[31939167,2],[32068569,3],[32196701,0],[32330237,1],[32465115,2],[32594515,3],[32722642,0],[32856189,1],[32991071,2],[33120476,3],[33248602,0],[33382141,1],[33517011,2],[33646426,3],[33774557,0],[33908084,1],[34042959,2],[34172374,3],[34300502,0],[34434033,1],[34568919,2],[34698330,3],[34826463,0],[34959992,1],[35094863,2],[35224272,3]]};
+const SEAS=['Spring equinox','Summer solstice','Autumn equinox','Winter solstice'],SEASN=['Spring','Summer','Autumn','Winter'];
+const PH=['New moon','Waxing crescent','First quarter','Waxing gibbous','Full moon','Waning gibbous','Last quarter','Waning crescent'];
+const SC=['#9cc58a','#e8c260','#dc9a6c','#98b3d6'];
+const sky=[];
+AST.m.forEach(([m,ph])=>sky.push({t:m*6e4,kind:'moon',ph,label:PH[ph]}));
+for(let i=0;i<AST.m.length-1;i++){const[a,p]=AST.m[i],[b]=AST.m[i+1];sky.push({t:(a+b)/2*6e4,kind:'moon',ph:p+1,label:PH[p+1],minor:true})}
+AST.s.forEach(([m,k])=>sky.push({t:m*6e4,kind:'season',k,label:SEAS[k]}));
+for(let y=2020;y<=2036;y++)[2,9].forEach(mo=>{const last=31-new Date(Date.UTC(y,mo,31)).getUTCDay(),f=mo===2;sky.push({t:Date.UTC(y,mo,last,1),kind:'dst',fwd:f,label:f?'Summer time starts (+1h)':'Winter time starts (−1h)',short:f?'Summer time +1h':'Winter time −1h'})});
+sky.sort((a,b)=>a.t-b.t);
+const skyDay=new Map();sky.forEach(x=>{const k=dkey(x.t);(skyDay.get(k)||skyDay.set(k,[]).get(k)).push(x)});
+const seasons=sky.filter(x=>x.kind==='season'),moons=sky.filter(x=>x.kind==='moon');
+function lastBefore(arr,t){let lo=0,hi=arr.length-1,r=null;while(lo<=hi){const m=(lo+hi)>>1;if(arr[m].t<=t){r=arr[m];lo=m+1}else hi=m-1}return r}
+function seasonSegs(t1,t2){const out=[];let cur=lastBefore(seasons,t1);let i=cur?seasons.indexOf(cur):-1;
+  while(true){const st=i<0?t1:seasons[i].t,nx=seasons[i+1],en=nx?nx.t:t2,k=i<0?(seasons[0].k+3)%4:seasons[i].k;out.push({k,a:Math.max(st,t1),b:Math.min(en,t2)});if(!nx||nx.t>=t2)break;i++}return out}
+
+function theme(){const t=document.documentElement.dataset.theme;const dk=t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches;P=dk?DARK:LIGHT;dirty=true}
+new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',theme);theme();
+
+/* ---------- geometry ---------- */
+function target(z){
+  if(z==='year'){const R=Math.min(W,H)/2-10;return{cx:W/2,cy:H/2,rOut:R,rIn:R*.6,band:30,lk:Math.log(TAU/(365.2425*DAY))}}
+  const rOut=Math.max(H*1.33,W*1.1),cx=Math.min(W-10-rOut,-30),rIn=Math.max(rOut*.45,8-cx);
+  const th=Math.asin(Math.min(.9,(H/2)/rOut));
+  return{cx,cy:H/2,rOut,rIn,band:64,lk:Math.log(2*th/SPAN[z])};
+}
+function resize(){
+  const r=stage.getBoundingClientRect();W=r.width;H=r.height;dpr=Math.min(2,window.devicePixelRatio||1);
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);geo=target(zoom);to=null;dirty=true;
+}
+const ro=new ResizeObserver(resize);ro.observe(stage);
+const ease=x=>x<.5?2*x*x:1-(-2*x+2)**2/2;
+function curGeo(now){
+  if(!to)return geo;
+  const p=Math.min(1,(now-t0)/420),e=ease(p),g={};
+  for(const k in to)g[k]=from[k]+(to[k]-from[k])*e;
+  if(p>=1){geo=to;to=null}else dirty=true;
+  return g;
+}
+function setZoom(z,keep){
+  if(z===zoom)return;zoom=z;from=curGeo(performance.now());to=target(z);t0=performance.now();dirty=true;
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.z===z));
+  header();ensure();
+}
+
+/* ---------- drawing helpers ---------- */
+let G;const A=t=>(t-focus)*G.k;
+const P2=(r,a)=>[G.cx+r*Math.cos(a),G.cy+r*Math.sin(a)];
+function wedge(a1,a2,r1,r2,fill){ctx.beginPath();ctx.arc(G.cx,G.cy,r2,a1,a2);ctx.arc(G.cx,G.cy,Math.max(0,r1),a2,a1,true);ctx.closePath();ctx.fillStyle=fill;ctx.fill()}
+function spoke(a,r1,r2,col,w){const[x1,y1]=P2(r1,a),[x2,y2]=P2(r2,a);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.stroke()}
+function ring(r,a1,a2,col,w){ctx.beginPath();ctx.arc(G.cx,G.cy,r,a1,a2);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.stroke()}
+function moonIcon(x,y,r,ph){
+  ctx.save();ctx.translate(x,y);ctx.beginPath();ctx.arc(0,0,r,0,TAU);ctx.fillStyle=ph===0?P.moonDark:P.moonShade;ctx.fill();
+  if(ph!==0){if(ph>4)ctx.scale(-1,1);const k=ph>4?8-ph:ph;ctx.beginPath();
+    if(k===4)ctx.arc(0,0,r,0,TAU);else{ctx.arc(0,0,r,-Math.PI/2,Math.PI/2);if(k===1)ctx.ellipse(0,0,r*.5,r,0,Math.PI/2,-Math.PI/2,true);else if(k===3)ctx.ellipse(0,0,r*.5,r,0,Math.PI/2,Math.PI*1.5,false)}
+    ctx.closePath();ctx.fillStyle=P.moonLit;ctx.fill()}
+  ctx.restore();ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.strokeStyle=P.strong;ctx.lineWidth=1;ctx.stroke();
+}
+function seasonIcon(k,x,y,s){
+  ctx.save();ctx.translate(x,y);
+  if(k===0){ctx.fillStyle='#e7a6c3';for(let i=0;i<5;i++){const a=i*TAU/5-Math.PI/2;ctx.beginPath();ctx.arc(Math.cos(a)*s*.48,Math.sin(a)*s*.48,s*.36,0,TAU);ctx.fill()}ctx.beginPath();ctx.arc(0,0,s*.26,0,TAU);ctx.fillStyle='#e9b93a';ctx.fill()}
+  else if(k===1){ctx.strokeStyle='#d29a2a';ctx.lineWidth=Math.max(1,s*.14);ctx.lineCap='round';for(let i=0;i<8;i++){const a=i*TAU/8;ctx.beginPath();ctx.moveTo(Math.cos(a)*s*.6,Math.sin(a)*s*.6);ctx.lineTo(Math.cos(a)*s*.95,Math.sin(a)*s*.95);ctx.stroke()}ctx.beginPath();ctx.arc(0,0,s*.45,0,TAU);ctx.fillStyle='#e9bf4a';ctx.fill()}
+  else if(k===2){ctx.rotate(-.6);ctx.beginPath();ctx.ellipse(0,0,s*.48,s*.9,0,0,TAU);ctx.fillStyle='#cf7a4b';ctx.fill();ctx.beginPath();ctx.moveTo(0,-s*.8);ctx.lineTo(0,s*1.05);ctx.strokeStyle='#8e4526';ctx.lineWidth=Math.max(1,s*.1);ctx.stroke()}
+  else{ctx.strokeStyle='#4f6fa8';ctx.lineWidth=Math.max(1.2,s*.16);ctx.lineCap='round';for(let i=0;i<3;i++){ctx.rotate(Math.PI/3);ctx.beginPath();ctx.moveTo(0,-s*.95);ctx.lineTo(0,s*.95);ctx.stroke()}}
+  ctx.restore();
+}
+function fit(s,max){if(ctx.measureText(s).width<=max)return s;while(s.length>1&&ctx.measureText(s+'…').width>max)s=s.slice(0,-1);return s.length>1?s+'…':''}
+function arcText(s,r,a,font,col){
+  ctx.font=font;ctx.fillStyle=col;ctx.textAlign='center';ctx.textBaseline='middle';
+  const ws=[...s].map(c=>ctx.measureText(c).width+.6),tot=ws.reduce((x,y)=>x+y,0),flip=Math.sin(a)>.35;
+  let cur=flip?a+tot/2/r:a-tot/2/r;
+  [...s].forEach((c,i)=>{const ac=flip?cur-ws[i]/2/r:cur+ws[i]/2/r;const[x,y]=P2(r,ac);ctx.save();ctx.translate(x,y);ctx.rotate(flip?ac-Math.PI/2:ac+Math.PI/2);ctx.fillText(c,0,0);ctx.restore();cur+=(flip?-1:1)*ws[i]/r});
+}
+function radText(s,a,r,font,col,align){
+  ctx.save();ctx.translate(G.cx,G.cy);ctx.rotate(a);ctx.font=font;ctx.fillStyle=col;ctx.textBaseline='middle';
+  if(Math.cos(a)<0){ctx.rotate(Math.PI);ctx.textAlign=align==='right'?'left':'right';ctx.fillText(s,-r,0)}
+  else{ctx.textAlign=align;ctx.fillText(s,r,0)}
+  ctx.restore();
+}
+const lbl=e=>(e.allDay?'':hm(e.start)+'  ')+e.title;
+
+/* ---------- main draw ---------- */
+function draw(now){
+  G=curGeo(now);G.k=Math.exp(G.lk);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=P.bg;ctx.fillRect(0,0,W,H);
+  const{rOut,rIn,band}=G,yr=G.cx>0,mR=rOut-18,lR=rOut-band,aW=yr?0:26,aIn=lR-aW,eIn=rIn+6,eOut=aIn-5,isDay=zoom==='day'&&!to;
+  const thv=yr?Math.PI:Math.min(Math.PI/2,Math.asin(Math.min(1,(H/2+40)/Math.max(rIn,1)))+.02);
+  const tmin=focus-thv/G.k,tmax=focus+thv/G.k,rMid=(eIn+eOut)/2,today=sod(Date.now());
+  if(yr){ctx.beginPath();ctx.arc(G.cx,G.cy,rIn,0,TAU);ctx.fillStyle=P.hub;ctx.fill()}
+  const days=[];
+  for(let d=sod(tmin);d<tmax;d=addD(d,1)){
+    const n=addD(d,1),a1=A(d),a2=A(n),wd=new Date(d).getDay(),ev0=byDay.get(dkey(d))||[],sk=(!yr&&(a2-a1)*(eIn+(eOut-eIn)*.3)>=26&&!isDay)?(skyDay.get(dkey(d))||[]).filter(s=>!s.minor).map(s=>({sky:1,title:(s.kind==='dst'?s.short:s.label)+' '+hm(s.t),start:s.t})):[],evs=sk.length?sk.concat(ev0):ev0;
+    days.push({d,n,a1,a2,evs});
+    wedge(a1,a2,rIn,mR,d===today?P.today:(wd===0||wd===6)?P.wk:P.paper);
+    if(yr&&evs.length)wedge(a1,a2,eIn,eOut,P.acc+['1f','33','4d','66','80'][Math.min(4,evs.length-1)]);
+  }
+  if(!yr){for(const sg of seasonSegs(tmin,tmax))wedge(A(sg.a),A(sg.b),aIn,lR,SC[sg.k]+P.sa)}
+  else hub(tmin,tmax);
+  /* month ring */
+  for(let m=new Date(sod(tmin)).setDate(1);m<tmax;m=addM(m,1)){
+    const n=addM(m,1),dt=new Date(m),a1=Math.max(A(m),-thv),a2=Math.min(A(n),thv);
+    wedge(A(m),A(n),mR,rOut,MC[dt.getMonth()]);
+    if(!isDay&&(a2-a1)*mR>70){const name=yr?MON[dt.getMonth()].slice(0,3).toUpperCase():MON[dt.getMonth()]+' '+dt.getFullYear();arcText(name,mR+9,(a1+a2)/2,'600 11px Inter,sans-serif','#fff')}
+  }
+  /* spokes + labels */
+  for(const x of days){
+    const dt=new Date(x.d),wd=dt.getDay(),w=(x.a2-x.a1)*(lR+20),first=dt.getDate()===1;
+    spoke(x.a1,rIn,first?rOut:mR,first?P.strong:wd===1?P.strong:P.line,first?2:wd===1?1.2:1);
+    if(isDay){
+      arcText(fmt(x.d,{weekday:'long',day:'numeric',month:'long'}),mR+9,(Math.max(x.a1,-thv)+Math.min(x.a2,thv))/2,'600 11px Inter,sans-serif','#fff');
+      const hw=G.k*HOUR*(lR+20);
+      for(let h=1;h<24;h++){const t=new Date(x.d).setHours(h),a=A(t);if(Math.abs(a)>thv)continue;
+        spoke(a,rIn,mR,h%6?P.line:P.strong,h%3?.6:1);
+        if(hw>=26||h%3===0)radText(pad(h)+':00',a+9/mR,mR-6,'500 11px Inter,sans-serif',P.mute,'right')}
+    }else if(!yr&&w>=7){
+      const big=w>=15,s=big?fmt(x.d,{weekday:'short'})+' '+dt.getDate():String(dt.getDate());
+      radText(s,(x.a1+x.a2)/2,mR-7,(wd===0||wd===6?'600 ':'500 ')+(big?12:Math.min(10,w-1))+'px Inter,sans-serif',wd===0||wd===6?P.acc:P.ink,'right');
+    }
+  }
+  ring(mR,-thv,thv,P.strong,1);ring(lR,-thv,thv,P.line,1);if(!yr)ring(aIn,-thv,thv,P.line,1);if(rIn>0)ring(rIn,-thv,thv,P.strong,1);
+  if(!yr){const rA=(aIn+lR)/2,i0=sky.findIndex(x=>x.t>=tmin);
+    for(let i=i0<0?sky.length:i0;i<sky.length&&sky[i].t<tmax;i++){const x=sky[i];if(x.minor&&!isDay)continue;const a=A(x.t);if(Math.abs(a)>thv)continue;const[px,py]=P2(rA,a);
+      if(x.kind!=='moon'||!x.minor){ctx.save();ctx.setLineDash([3,4]);spoke(a,eIn,aIn,x.kind==='season'?SC[x.k]:x.kind==='dst'?P.now:P.line,x.kind==='moon'?.8:1.4);ctx.restore()}
+      if(x.kind==='moon')moonIcon(px,py,Math.max(3,Math.min(8,G.k*DAY*rA/2-1)),x.ph);
+      else if(x.kind==='season'){ctx.beginPath();ctx.arc(px,py,10,0,TAU);ctx.fillStyle=P.paper;ctx.fill();seasonIcon(x.k,px,py,8)}
+      else{ctx.font='700 10px Inter,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';const t=x.fwd?'+1h':'−1h',w=ctx.measureText(t).width+8;ctx.fillStyle=P.now;ctx.beginPath();ctx.roundRect?ctx.roundRect(px-w/2,py-8,w,16,8):ctx.rect(px-w/2,py-8,w,16);ctx.fill();ctx.fillStyle='#fff';ctx.fillText(t,px,py+.5)}
+      if(isDay&&!x.minor)radText(x.label+' · '+hm(x.t),a+10/eOut,eOut-8,'italic 500 12px Lora,serif',P.mute,'right');
+    }}
+  /* appointments */
+  if(!yr)for(const x of days){
+    if(!x.evs.length)continue;
+    const am=(x.a1+x.a2)/2;
+    if(isDay){dayBlocks(x,thv,eIn,eOut);continue}
+    const w=(x.a2-x.a1)*(eIn+(eOut-eIn)*.3);
+    let r=Math.max(eIn,G.cx<0?(8-G.cx)/Math.cos(am):eIn);
+    ctx.save();ctx.translate(G.cx,G.cy);ctx.rotate(am);ctx.textBaseline='middle';
+    if(w>=12){
+      const h=Math.min(24,w-3),fs=Math.max(9,Math.min(13,h*.55));ctx.font='500 '+fs+'px Inter,sans-serif';
+      const items=x.evs;
+      for(let i=0;i<items.length;i++){
+        const e=items[i],left=eOut-r,more=items.length-i;
+        if(left<44){ctx.fillStyle=P.mute;ctx.textAlign='left';ctx.fillText('+'+more,r+2,0);break}
+        const t=fit(e.sky?e.title:lbl(e),Math.min(left-14,260));if(!t)break;
+        const cw=ctx.measureText(t).width+12;
+        ctx.fillStyle=e.sky?P.paper:e.allDay?P.all:P.chip;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(r,-h/2,cw,h,Math.min(7,h/2));else ctx.rect(r,-h/2,cw,h);ctx.fill();
+        if(e.sky){ctx.strokeStyle=P.strong;ctx.lineWidth=1;ctx.stroke()}
+        ctx.fillStyle=e.sky?P.mute:e.allDay?P.allInk:P.chipInk;ctx.textAlign='left';ctx.fillText(t,r+6,.5);r+=cw+5;
+        if(i<items.length-1&&eOut-r<44){ctx.fillStyle=P.mute;ctx.fillText('+'+(items.length-i-1),r+2,0);break}
+      }
+    }else{
+      const dr=Math.max(1.3,Math.min(3.4,w/2-.6));
+      x.evs.slice(0,30).forEach((e,i)=>{ctx.beginPath();ctx.arc(r+dr+i*(dr*2+4),0,dr,0,TAU);ctx.fillStyle=e.allDay?P.all:P.acc;ctx.fill()});
+    }
+    ctx.restore();
+  }
+  /* now line + reading needle */
+  const an=A(Date.now());if(Math.abs(an)<thv)spoke(an,rIn,lR,P.now,isDay?2:1.4);
+  spoke(0,rIn-(yr?0:4),rOut+(yr?0:6),P.acc,1.6);
+  const[nx,ny]=P2(rOut+2,0);ctx.beginPath();ctx.moveTo(nx+8,ny-7);ctx.lineTo(nx,ny);ctx.lineTo(nx+8,ny+7);ctx.fillStyle=P.acc;ctx.fill();
+  if(yr){ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=P.ink;ctx.font='600 '+Math.round(rIn*.15)+'px Lora,serif';ctx.fillText(fmt(focus,{day:'numeric',month:'short'}),G.cx,G.cy-rIn*.07);
+    ctx.font='500 '+Math.max(10,Math.round(rIn*.06))+'px Inter,sans-serif';ctx.fillStyle=P.mute;ctx.fillText(new Date(focus).getFullYear()+' · '+(lastBefore(seasons,focus)?SEASN[lastBefore(seasons,focus).k]:''),G.cx,G.cy+rIn*.1)}
+}
+function hub(tmin,tmax){
+  const r=G.rIn,s1=r*.5,s2=r*.7,rm=r*.85,sm=(s1+s2)/2;
+  for(const sg of seasonSegs(tmin,tmax)){wedge(A(sg.a),A(sg.b),s1,s2,SC[sg.k]+P.sa);const am=(A(sg.a)+A(sg.b))/2;
+    if((A(sg.b)-A(sg.a))*sm>70&&r>95)arcText(SEASN[sg.k],sm,am,'italic 500 '+Math.round(Math.max(10,Math.min(17,r*.075)))+'px Lora,serif',P.ink)}
+  ring(s1,0,TAU,P.strong,1);ring(s2,0,TAU,P.strong,1);ring(rm-Math.max(6,r*.06)-3,0,TAU,P.line,1);
+  const mr=Math.max(2.5,Math.min(6.5,r*.045));
+  for(const x of sky){if(x.t<tmin||x.t>tmax)continue;const a=A(x.t);
+    if(x.kind==='moon'&&(x.ph===0||x.ph===4)){const[px,py]=P2(rm,a);moonIcon(px,py,mr,x.ph)}
+    else if(x.kind==='season'){ctx.save();ctx.setLineDash([2,3]);spoke(a,s2,G.rIn,SC[x.k],1.2);ctx.restore();const[px,py]=P2(sm,a);ctx.beginPath();ctx.arc(px,py,Math.max(7,r*.06),0,TAU);ctx.fillStyle=P.hub;ctx.fill();seasonIcon(x.k,px,py,Math.max(5,r*.045))}
+    else if(x.kind==='dst'){spoke(a,s2+2,rm-mr-4,P.now,1.2);const[px,py]=P2(s2+2,a);ctx.beginPath();ctx.arc(px,py,2.2,0,TAU);ctx.fillStyle=P.now;ctx.fill()}}
+}
+function dayBlocks(x,thv,eIn,eOut){
+  const all=x.evs.filter(e=>e.allDay&&e.start<x.n&&e.end>x.d),tim=x.evs.filter(e=>!e.allDay);
+  let zIn=eIn;
+  if(all.length){const a1=Math.max(x.a1,-thv),a2=Math.min(x.a2,thv);wedge(x.a1,x.a2,eIn,eIn+22,P.all);arcText(all.map(e=>e.title).join(' · ').slice(0,80),eIn+11,(a1+a2)/2,'500 11px Inter,sans-serif',P.allInk);zIn=eIn+28}
+  const lanes=[];tim.forEach(e=>{let i=lanes.findIndex(end=>end<=e.start);if(i<0){i=lanes.length;lanes.push(0)}lanes[i]=e.end;e._l=i});
+  const n=Math.max(1,lanes.length),lw=(eOut-zIn)/n;
+  tim.forEach(e=>{
+    const a1=A(Math.max(e.start,x.d)),a2=Math.max(a1+2/eOut,A(Math.min(e.end,x.n))),r1=zIn+e._l*lw+2,r2=r1+lw-4;
+    wedge(a1,a2,r1,r2,P.chip);ctx.save();ctx.beginPath();ctx.arc(G.cx,G.cy,r2,a1,a2);ctx.arc(G.cx,G.cy,r1,a2,a1,true);ctx.closePath();ctx.strokeStyle=P.acc;ctx.lineWidth=1;ctx.stroke();ctx.clip();
+    const px=(a2-a1)*r1;
+    if(px>=13){const a=a1+Math.min(px/2,11)/r1;ctx.translate(G.cx,G.cy);ctx.rotate(a);ctx.textBaseline='middle';ctx.textAlign='left';
+      ctx.font='600 12px Inter,sans-serif';ctx.fillStyle=P.chipInk;const tl=hm(e.start)+'–'+hm(e.end)+'  ';ctx.fillText(tl,r1+8,0);
+      const tw=ctx.measureText(tl).width;ctx.font='500 12px Inter,sans-serif';ctx.fillText(fit(e.title,r2-r1-tw-16),r1+8+tw,0)}
+    ctx.restore();
+  });
+}
+function loop(now){
+  if(tween){const p=Math.min(1,(now-tween.t0)/380);focus=tween.a+(tween.b-tween.a)*ease(p);if(p>=1){tween=null;ensure()}dirty=true}
+  else if(Math.abs(vel)>1){focus+=vel*16;vel*=.93;dirty=true;if(Math.abs(vel)<=1){vel=0;ensure()}}
+  if(dirty&&W){dirty=false;draw(now);header()}
+  requestAnimationFrame(loop);
+}
+
+/* ---------- header ---------- */
+let lastHead='';
+function header(){
+  const d=new Date(focus);let s;
+  if(zoom==='day')s=fmt(focus,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  else if(zoom==='week')s='Week '+isoWeek(focus)+' · '+fmt(focus,{month:'long',year:'numeric'});
+  else if(zoom==='month')s=fmt(focus,{month:'long',year:'numeric'});
+  else if(zoom==='quarter'){const q=Math.floor(d.getMonth()/3);s='Q'+(q+1)+' '+d.getFullYear()+' · '+MON[q*3].slice(0,3)+'–'+MON[q*3+2].slice(0,3)}
+  else s=fmt(addM(focus,-6),{month:'short',year:'numeric'})+' – '+fmt(addM(focus,6),{month:'short',year:'numeric'});
+  if(s!==lastHead){lastHead=s;$('period').textContent=s;cv.setAttribute('aria-label','Calendar wheel, '+s+'. Use arrow keys to turn.')}
+}
+function setStatus(t,btn,fn,btn2,fn2){$('status').textContent=t;const b=$('act');b.hidden=!btn;if(btn){b.textContent=btn;b.onclick=fn}const c=$('act2');c.hidden=!btn2;if(btn2){c.textContent=btn2;c.onclick=fn2}}
+
+/* ---------- data ---------- */
+function localMs(o){if(!o)return null;if(o.dateTime)return Date.parse(o.dateTime);if(o.date){const[y,m,d]=o.date.split('-').map(Number);return new Date(y,m-1,d).getTime()}return null}
+function norm(e){
+  if(!e||e.status==='cancelled')return null;const s=localMs(e.start);if(s==null)return null;
+  const allDay=!!(e.start&&e.start.date&&!e.start.dateTime),en=localMs(e.end)??(allDay?addD(s,1):s+HOUR);
+  const link=typeof e.htmlLink==='string'&&e.htmlLink.startsWith('https://')?e.htmlLink:'';
+  return{id:String(e.id||s+(e.summary||'')),title:String(e.summary||'(no title)'),start:s,end:Math.max(en,s),allDay,loc:e.location?String(e.location):'',link};
+}
+function reindex(){
+  byDay.clear();
+  for(const e of events.values()){
+    let d=sod(e.start),last=e.end>e.start?e.end-1:e.start,c=0;
+    while(d<=last&&c++<62){const k=dkey(d);(byDay.get(k)||byDay.set(k,[]).get(k)).push(e);d=addD(d,1)}
+  }
+  for(const l of byDay.values())l.sort((a,b)=>(b.allDay-a.allDay)||a.start-b.start);
+  dirty=true;if(openDay)fillSheet(openDay);
+}
+/* ---------- Google sign-in (no server: the browser talks to Google directly) ---------- */
+const CLIENT_ID='PASTE_YOUR_CLIENT_ID_HERE';   /* ← replace with your Google client ID (see the guide) */
+const SCOPE='https://www.googleapis.com/auth/calendar.events.readonly';
+const REDIRECT=location.origin+location.pathname.replace(/index\.html$/,'');
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+const sess={get(k){try{return sessionStorage.getItem(k)}catch(e){return null}},set(k,v){try{sessionStorage.setItem(k,v)}catch(e){}}};
+let token=null;
+function readRedirect(){
+  if(!location.hash||location.hash.length<2)return;
+  const p=new URLSearchParams(location.hash.slice(1));
+  if(!p.has('access_token')&&!p.has('error'))return;
+  history.replaceState(null,'',REDIRECT);
+  if(p.get('state')!==sess.get('wc_state'))return;
+  if(p.has('error')){store.set('wc_err',p.get('error'));return}
+  const exp=Date.now()+(Number(p.get('expires_in'))||3600)*1000-60000;
+  store.set('wc_tok',JSON.stringify({t:p.get('access_token'),exp}));store.set('wc_user','1');store.del('wc_err');
+}
+function loadToken(){try{const o=JSON.parse(store.get('wc_tok')||'null');token=o&&o.exp>Date.now()?o.t:null}catch(e){token=null}}
+function signIn(silent){
+  const st=Math.random().toString(36).slice(2)+Date.now().toString(36);sess.set('wc_state',st);
+  const q=new URLSearchParams({client_id:CLIENT_ID,redirect_uri:REDIRECT,response_type:'token',scope:SCOPE,include_granted_scopes:'true',state:st});
+  if(silent)q.set('prompt','none');
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?'+q);
+}
+function signOut(){const t=token;store.del('wc_tok');store.del('wc_user');token=null;
+  if(t)fetch('https://oauth2.googleapis.com/revoke?token='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'}}).catch(()=>{});
+  showSignedOut()}
+function showSignedOut(msg){useSample();setStatus(msg||'Sample appointments — sign in to see your own.','Sign in with Google',()=>signIn(false))}
+
+async function loadMonth(y,m,refresh){
+  const k=y+'-'+m;if(!refresh&&monthState.has(k))return;monthState.set(k,'loading');syncText();
+  const s=new Date(y,m,1).toISOString(),e=new Date(y,m+1,1).toISOString();
+  try{
+    const got=[];let tok,n=0;
+    do{const q=new URLSearchParams({timeMin:s,timeMax:e,singleEvents:'true',orderBy:'startTime',maxResults:'250'});if(tok)q.set('pageToken',tok);
+      const r=await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events?'+q,{headers:{Authorization:'Bearer '+token}});
+      if(!r.ok){const er=new Error('HTTP '+r.status);er.status=r.status;throw er}
+      const p=await r.json();(Array.isArray(p.items)?p.items:[]).forEach(v=>got.push(v));tok=p.nextPageToken;n++}while(tok&&n<6);
+    if(mode!=='live')return;
+    const ids=new Set();got.forEach(raw=>{const ev=norm(raw);if(ev){events.set(ev.id,ev);ids.add(ev.id)}});
+    for(const id of monthIds.get(k)||[])if(!ids.has(id)&&![...monthIds].some(([mk,set])=>mk!==k&&set.has(id)))events.delete(id);
+    monthIds.set(k,ids);monthState.set(k,'done');lastSync=Date.now();retried=false;reindex();syncText();
+  }catch(err){monthState.delete(k);fail(err,()=>loadMonth(y,m,refresh))}
+}
+function fail(err,again){
+  if(mode!=='live')return;
+  if(err.status===401){store.del('wc_tok');token=null;mode='out';monthState.clear();monthIds.clear();showSignedOut('Your Google session ended (they last about an hour).');return}
+  if(err.status===403){mode='out';monthState.clear();showSignedOut('Google refused access to the calendar — check the setup, then sign in again.');return}
+  if(!retried){retried=true;setTimeout(again,1500+Math.random()*800);return}
+  setStatus('Couldn’t load appointments — check your connection.','Try again',retryAll);
+}
+function retryAll(){monthState.clear();retried=false;ensure(true)}
+function syncText(){
+  if(mode!=='live')return;const loading=[...monthState.values()].includes('loading');
+  setStatus(loading?'Google Calendar · loading…':'Google Calendar · updated '+(lastSync?hm(lastSync):'—'),loading?null:'Refresh',()=>ensure(true,true),'Sign out',signOut);
+}
+let ensT=0;
+function ensure(now,refresh){
+  clearTimeout(ensT);ensT=setTimeout(()=>{
+    if(mode!=='live'||!W)return;const g=geo||target(zoom),k=Math.exp(g.lk),span=(g.cx>0?Math.PI:.9)/k;
+    for(let m=new Date(sod(focus-span-20*DAY)).setDate(1);m<focus+span+20*DAY;m=addM(m,1)){const d=new Date(m);loadMonth(d.getFullYear(),d.getMonth(),refresh)}
+  },now?0:220);
+}
+function useSample(){
+  mode='sample';events.clear();let s=7;const R=()=>(s=(s*16807)%2147483647)/2147483647;
+  const T=['Team stand-up','Client call','Board meeting','Lunch with Marc','Project review','Dentist','Gym','School pick-up','Investor call','Workshop','Coffee with Léa','Budget review','Yoga','Interview'];
+  const base=sod(Date.now());
+  for(let i=-200;i<400;i++){const d=addD(base,i),wd=new Date(d).getDay(),n=wd%6===0?(R()<.4?1:0):Math.floor(R()*4);
+    for(let j=0;j<n;j++){const h=8+Math.floor(R()*10),st=d+h*HOUR+(R()<.5?0:30*6e4);events.set('s'+i+'-'+j,{id:'s'+i+'-'+j,title:T[Math.floor(R()*T.length)],start:st,end:st+(R()<.6?HOUR:HOUR/2),allDay:false,loc:'',link:''})}
+    if(R()<.025)events.set('a'+i,{id:'a'+i,title:R()<.5?'Conference':'Day off',start:d,end:addD(d,1),allDay:true,loc:'',link:''})}
+  reindex();
+}
+
+/* ---------- day sheet ---------- */
+function fillSheet(d){
+  $('sh-title').textContent=fmt(d,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const ph=lastBefore(moons,d+12*HOUR),se=lastBefore(seasons,d+12*HOUR);
+  $('sh-sub').textContent=[se?SEASN[se.k]:'',ph?ph.label.toLowerCase()+' moon':''].filter(Boolean).join(' · ').replace('moon moon','moon');
+  const ul=$('list');ul.textContent='';const l=byDay.get(dkey(d))||[];
+  (skyDay.get(dkey(d))||[]).filter(x=>!x.minor).forEach(x=>{const li=document.createElement('li'),t=document.createElement('span'),n=document.createElement('div');li.className='sky';t.className='t';t.textContent=hm(x.t);n.className='n';n.textContent=x.label;li.append(t,n);ul.append(li)});
+  if(!l.length){const li=document.createElement('li');li.className='empty';li.textContent='No appointments.';ul.append(li)}
+  l.forEach(e=>{const li=document.createElement('li'),t=document.createElement('span'),b=document.createElement('div'),n=document.createElement('div');
+    t.className='t';t.textContent=e.allDay?'All day':hm(Math.max(e.start,d));n.className='n';n.textContent=e.title;b.append(n);
+    const m=document.createElement('div');m.className='m';m.textContent=(e.allDay?'':hm(e.start)+'–'+hm(e.end))+(e.loc?(e.allDay?'':' · ')+e.loc:'');if(m.textContent)b.append(m);
+    if(e.link){const a=document.createElement('a');a.href=e.link;a.target='_blank';a.rel='noopener';a.textContent='Open in Google Calendar';b.append(a)}
+    li.append(t,b);ul.append(li)});
+}
+function openSheet(d){openDay=d;fillSheet(d);$('sheet').classList.add('open')}
+$('sh-close').onclick=()=>{openDay=null;$('sheet').classList.remove('open')};
+$('sh-zoom').onclick=()=>{if(openDay!=null){go(openDay+12*HOUR);setZoom('day');$('sh-close').onclick()}};
+
+/* ---------- interaction ---------- */
+function go(t){tween={a:focus,b:t,t0:performance.now()};vel=0}
+function unit(n){const f=focus;return zoom==='day'?addD(f,n):zoom==='week'?addD(f,7*n):zoom==='month'?addM(f,n):zoom==='quarter'?addM(f,3*n):addM(f,12*n)}
+$('prev').onclick=()=>go(unit(-1));$('next').onclick=()=>go(unit(1));$('today').onclick=()=>go(Date.now());
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setZoom(b.dataset.z));
+const msPerPx=()=>{const g=geo,k=Math.exp(g.lk);return 1/(k*((g.rIn+g.rOut)/2))};
+cv.addEventListener('wheel',e=>{e.preventDefault();tween=null;vel=0;const d=(e.deltaMode?16:1)*(Math.abs(e.deltaY)>Math.abs(e.deltaX)?e.deltaY:e.deltaX);focus+=d*msPerPx();dirty=true;ensure();$('hint').hidden=true},{passive:false});
+let drag=null;
+const angAt=(x,y)=>{const g=G||geo;return Math.atan2(y-g.cy,x-g.cx)};
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);tween=null;vel=0;drag={x:e.clientX,y:e.clientY,a:angAt(e.offsetX,e.offsetY),moved:false,hist:[]}});
+cv.addEventListener('pointermove',e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6)drag.moved=true;if(!drag.moved)return;
+  cv.classList.add('drag');let a=angAt(e.offsetX,e.offsetY),da=a-drag.a;if(da>Math.PI)da-=TAU;if(da<-Math.PI)da+=TAU;drag.a=a;
+  const dt=-da/Math.exp((G||geo).lk);focus+=dt;drag.hist.push([performance.now(),dt]);if(drag.hist.length>6)drag.hist.shift();dirty=true;$('hint').hidden=true});
+cv.addEventListener('pointerup',e=>{if(!drag)return;cv.classList.remove('drag');
+  if(!drag.moved)tap(e.offsetX,e.offsetY);
+  else{const h=drag.hist.filter(v=>performance.now()-v[0]<120);if(h.length>1){const span=Math.max(16,h[h.length-1][0]-h[0][0]);vel=h.reduce((s,v)=>s+v[1],0)/span}ensure()}
+  drag=null});
+cv.addEventListener('pointercancel',()=>{drag=null;cv.classList.remove('drag')});
+function tap(x,y){const g=G;if(!g)return;const r=Math.hypot(x-g.cx,y-g.cy);if(r<g.rIn||r>g.rOut)return;
+  const t=focus+angAt(x,y)/g.k;openSheet(sod(t))}
+cv.addEventListener('keydown',e=>{const step={day:HOUR,week:DAY,month:DAY,quarter:7*DAY,year:14*DAY}[zoom];
+  if(e.key==='ArrowDown'||e.key==='ArrowRight'){go(focus+step);e.preventDefault()}
+  else if(e.key==='ArrowUp'||e.key==='ArrowLeft'){go(focus-step);e.preventDefault()}
+  else if(e.key==='PageDown'){go(unit(1));e.preventDefault()}else if(e.key==='PageUp'){go(unit(-1));e.preventDefault()}
+  else if(e.key==='+'||e.key==='-'){const i=ORDER.indexOf(zoom)+(e.key==='+'?-1:1);if(ORDER[i])setZoom(ORDER[i])}
+  else if(e.key==='Enter')openSheet(sod(focus))});
+
+/* ---------- start ---------- */
+header();requestAnimationFrame(loop);
+if(document.fonts)document.fonts.ready.then(()=>{dirty=true});
+setInterval(()=>{if(document.visibilityState==='visible'){if(mode==='live')ensure(true,true);dirty=true}},5*6e4);
+setInterval(()=>{dirty=true},6e4);
+readRedirect();loadToken();
+if(CLIENT_ID.startsWith('PASTE')){useSample();setStatus('Sample appointments · Google sign-in isn’t set up yet (add your client ID, see the guide).')}
+else if(token){mode='live';setStatus('Google Calendar · loading…');ensure(true)}
+else if(store.get('wc_user')&&!store.get('wc_err')&&!sess.get('wc_tried')){sess.set('wc_tried','1');useSample();setStatus('Reconnecting to Google…');signIn(true)}
+else{store.del('wc_err');showSignedOut()}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>

@@ -458,7 +458,22 @@ function signIn(silent){
   if(silent)q.set('prompt','none');
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?'+q);
 }
-function signOut(){const t=token;store.del('yr_tok');store.del('yr_user');token=null;
+/* ---------- saved copy of the appointments on this phone, shown instantly on opening ---------- */
+const CK='yr_c_';
+function slim(e){const o={};['id','status','summary','location','start','end','htmlLink','organizer','guestsCanModify','recurringEventId','hangoutLink','eventType'].forEach(k=>{if(e[k]!=null)o[k]=e[k]});
+  if(e.description)o.description=String(e.description).slice(0,2000);
+  if(Array.isArray(e.attendees))o.attendees=e.attendees.map(a=>({email:a.email,displayName:a.displayName,self:a.self,organizer:a.organizer,resource:a.resource,responseStatus:a.responseStatus}));return o}
+function saveMonth(k,items){try{const idx=JSON.parse(localStorage.getItem('yr_cidx')||'[]').filter(x=>x!==k);idx.push(k);
+    while(idx.length>24)localStorage.removeItem(CK+idx.shift());
+    localStorage.setItem(CK+k,JSON.stringify({t:Date.now(),items:items.map(slim)}));localStorage.setItem('yr_cidx',JSON.stringify(idx))}catch(e){}}
+function loadCache(){let n=0,last=0;try{const idx=JSON.parse(localStorage.getItem('yr_cidx')||'[]');
+    for(const k of idx){const o=JSON.parse(localStorage.getItem(CK+k)||'null');if(!o||!Array.isArray(o.items))continue;const ids=new Set();
+      o.items.forEach(raw=>{const ev=norm(raw);if(ev){events.set(ev.id,ev);ids.add(ev.id)}});monthIds.set(k,ids);n++;last=Math.max(last,o.t||0)}}catch(e){}
+  if(n){lastSync=last;reindex()}return n>0}
+function clearCache(){try{JSON.parse(localStorage.getItem('yr_cidx')||'[]').forEach(k=>localStorage.removeItem(CK+k));localStorage.removeItem('yr_cidx')}catch(e){}}
+function showSaved(msg,btn){mode='cached';setStatus(msg+(lastSync?' (from '+fmt(lastSync,{day:'numeric',month:'short'})+' '+hm(lastSync)+')':''),btn?'Sign in again':null,btn?()=>signIn(false):null)}
+
+function signOut(){clearCache();events.clear();monthIds.clear();const t=token;store.del('yr_tok');store.del('yr_user');token=null;
   if(t)fetch('https://oauth2.googleapis.com/revoke?token='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'}}).catch(()=>{});
   showSignedOut()}
 function showSignedOut(msg){useSample();setStatus(msg||'Sample appointments — sign in to see your own.','Sign in with Google',()=>signIn(false))}
@@ -475,15 +490,15 @@ async function loadMonth(y,m,refresh){
     if(mode!=='live')return;
     const ids=new Set();got.forEach(raw=>{const ev=norm(raw);if(ev){events.set(ev.id,ev);ids.add(ev.id)}});
     for(const id of monthIds.get(k)||[])if(!ids.has(id)&&![...monthIds].some(([mk,set])=>mk!==k&&set.has(id)))events.delete(id);
-    monthIds.set(k,ids);monthState.set(k,'done');lastSync=Date.now();retried=false;reindex();syncText();
+    monthIds.set(k,ids);saveMonth(k,got);monthState.set(k,'done');lastSync=Date.now();retried=false;reindex();syncText();
   }catch(err){monthState.delete(k);fail(err,()=>loadMonth(y,m,refresh))}
 }
 function fail(err,again){
   if(mode!=='live')return;
-  if(err.status===401){store.del('yr_tok');token=null;mode='out';monthState.clear();monthIds.clear();showSignedOut('Your Google session ended (they last about an hour).');return}
-  if(err.status===403){mode='out';monthState.clear();showSignedOut('Google refused access to the calendar — check the setup, then sign in again.');return}
+  if(err.status===401){store.del('yr_tok');token=null;monthState.clear();if(events.size){showSaved('Google session ended · showing saved appointments',true);if(!sess.get('yr_tried2')){sess.set('yr_tried2','1');setTimeout(()=>signIn(true),600)}}else{mode='out';showSignedOut('Your Google session ended (they last about an hour).')}return}
+  if(err.status===403){monthState.clear();if(events.size){showSaved('Google refused access · showing saved appointments',true);return}mode='out';showSignedOut('Google refused access to the calendar — check the setup, then sign in again.');return}
   if(!retried){retried=true;setTimeout(again,1500+Math.random()*800);return}
-  setStatus('Couldn’t load appointments — check your connection.','Try again',retryAll);
+  setStatus(events.size?'Offline · showing saved appointments'+(lastSync?' from '+hm(lastSync):''):'Couldn’t load appointments — check your connection.','Try again',retryAll);
 }
 function retryAll(){monthState.clear();retried=false;ensure(true)}
 function syncText(){
@@ -493,8 +508,10 @@ function syncText(){
 let ensT=0;
 function ensure(now,refresh){
   clearTimeout(ensT);ensT=setTimeout(()=>{
-    if(mode!=='live'||!W)return;const g=geo||target(zoom),k=Math.exp(g.lk),span=(g.cx>0?Math.PI:.9)/k;
-    for(let m=new Date(sod(focus-span-20*DAY)).setDate(1);m<focus+span+20*DAY;m=addM(m,1)){const d=new Date(m);loadMonth(d.getFullYear(),d.getMonth(),refresh)}
+    if(mode!=='live')return;if(!W){ensT=setTimeout(()=>ensure(true,refresh),80);return}
+    const g=geo||target(zoom),k=Math.exp(g.lk),span=(g.cx>0?Math.PI:.9)/k,list=[];
+    for(let m=new Date(sod(focus-span-20*DAY)).setDate(1);m<focus+span+20*DAY;m=addM(m,1))list.push(m);
+    list.sort((a,b)=>Math.abs(a+15*DAY-focus)-Math.abs(b+15*DAY-focus)).forEach(m=>{const d=new Date(m);loadMonth(d.getFullYear(),d.getMonth(),refresh)});
   },now?0:220);
 }
 function useSample(){
@@ -514,6 +531,8 @@ function h(tag,attrs,...kids){const el=document.createElement(tag);for(const k i
   kids.flat().forEach(c=>{if(c==null||c===false)return;el.append(c.nodeType?c:document.createTextNode(String(c)))});return el}
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2600)}
 const live=()=>mode==='live';
+function blocked(out){if(live()||mode==='sample')return false;
+  out.replaceChildren(h('div',{cls:'err'},'Not connected to Google right now, so nothing was changed.',h('div',{},h('button',{cls:'btn',style:'margin-top:8px',on:{click:()=>signIn(false)}},'Sign in again'))));return true}
 const RS={accepted:'Going',declined:'Not going',tentative:'Maybe',needsAction:'No answer yet'};
 
 /* ---------- Google Calendar writes ---------- */
@@ -594,7 +613,8 @@ function showEvent(e){
   sheet({title:e.title,sub:fmt(e.start,{weekday:'long',day:'numeric',month:'long'}),body,foot,back,tall:true});
 }
 async function rsvp(e,val,msg){
-  if(!live()){e.me.responseStatus=val;showEvent(e);toast('Sample mode: answer not sent');return}
+  if(mode==='sample'){e.me.responseStatus=val;showEvent(e);toast('Sample mode: answer not sent');return}
+  if(blocked(msg))return;
   msg.replaceChildren(h('div',{cls:'note'},'Sending your answer…'));
   try{
     const cur=await api('GET','/'+encodeURIComponent(e.id));
@@ -609,7 +629,8 @@ function confirmDelete(e){
   sheet({title:'Delete “'+e.title+'”?',sub:whenText(e),back:()=>showEvent(e),tall:true,
     body:[h('p',{},guests?'Google will email a cancellation to '+guests+' guest'+(guests>1?'s':'')+'.':'It will be removed from your Google Calendar.'),e.recurring?h('p',{cls:'m'},'Only this occurrence is deleted.'):null,h('div',{id:'dmsg'})],
     foot:[h('button',{cls:'btn danger pri',on:{click:async ev=>{const b=ev.currentTarget;b.disabled=true;
-      if(!live()){dropEvent(e.id);showDay(openDay!=null?openDay:sod(e.start));toast('Sample mode: deleted here only');return}
+      if(mode==='sample'){dropEvent(e.id);showDay(openDay!=null?openDay:sod(e.start));toast('Sample mode: deleted here only');return}
+      if(blocked($('dmsg'))){b.disabled=false;return}
       try{await api('DELETE','/'+encodeURIComponent(e.id),null,{sendUpdates:guests?'all':'none'});dropEvent(e.id);showDay(openDay!=null?openDay:sod(e.start));toast(guests?'Deleted · guests notified':'Deleted')}
       catch(err){b.disabled=false;const x=writeErr(err);$('dmsg').replaceChildren(h('div',{cls:'err'},x.msg))}}}},'Delete'),
       h('button',{cls:'btn',on:{click:()=>showEvent(e)}},'Keep')]});
@@ -696,13 +717,14 @@ function showForm(e,day){
   }
   async function doSave(e,body,params,info){
     const out=$('smsg')||msg;
-    if(!live()){
+    if(mode==='sample'){
       const id=e?e.id:'local'+(++sampleN);
       const raw={id,summary:body.summary,location:body.location,description:body.description,start:body.start,end:body.end,
         attendees:(body.attendees||[]).map(a=>Object.assign({responseStatus:'needsAction'},a)),organizer:{self:true},status:'confirmed'};
       if(raw.start.dateTime==null)delete raw.start.dateTime;if(raw.end.dateTime==null)delete raw.end.dateTime;
       const ev=putEvent(raw);openDay=sod(ev.start);showEvent(ev);toast('Sample mode: saved here only, nothing sent');return;
     }
+    if(blocked(out)){const sb=$('sh-foot').querySelector('.btn.pri');if(sb)sb.disabled=false;return}
     out.replaceChildren&&out.replaceChildren(h('div',{cls:'note'},'Saving to Google…'));
     try{
       const res=e?await api('PATCH','/'+encodeURIComponent(e.id),body,params):await api('POST','',body,params);
@@ -778,9 +800,18 @@ setInterval(()=>{if(document.visibilityState==='visible'){if(mode==='live')ensur
 setInterval(()=>{dirty=true},6e4);
 readRedirect();loadToken();
 if(CLIENT_ID.startsWith('PASTE')){useSample();setStatus('Sample appointments · Google sign-in isn’t set up yet (add your client ID, see the guide).')}
-else if(token){mode='live';setStatus('Google Calendar · loading…');ensure(true)}
-else if(store.get('yr_user')&&!store.get('yr_err')&&!sess.get('yr_tried')){sess.set('yr_tried','1');useSample();setStatus('Reconnecting to Google…');signIn(true)}
-else{store.del('yr_err');showSignedOut()}
+else{
+  const saved=!!store.get('yr_user')&&loadCache();
+  if(token){mode='live';setStatus(saved?'Saved appointments · updating…':'Google Calendar · loading…');ensure(true,true)}
+  else if(store.get('yr_user')&&!store.get('yr_err')&&!sess.get('yr_tried')){sess.set('yr_tried','1');if(saved)showSaved('Saved appointments · reconnecting to Google…');else{useSample();setStatus('Reconnecting to Google…')}setTimeout(()=>signIn(true),saved?700:0)}
+  else{store.del('yr_err');if(saved)showSaved('Showing saved appointments',true);else showSignedOut()}
+}
+/* back to the app after a while (phones keep it in memory): update, or reconnect if the hour is over */
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible'||CLIENT_ID.startsWith('PASTE'))return;dirty=true;loadToken();
+  if(token){if(mode!=='live'){mode='live'}ensure(true,true)}
+  else if(store.get('yr_user')&&!store.get('yr_err')){const last=Number(sess.get('yr_vis')||0);if(Date.now()-last>5*6e4){sess.set('yr_vis',String(Date.now()));if(events.size)showSaved('Saved appointments · reconnecting to Google…');setTimeout(()=>signIn(true),700)}}
+});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
